@@ -49,8 +49,10 @@ cannot change the exit code there; pass `--require-verification` as well to skip
 
 1. The Site is proven. A Run starts only on a Site whose Origin proof holds; on any other
    origin the start is refused and the job exits 2.
-2. The Goals are stored on the Site. The CLI starts them by id. `GET /v1/sites` lists Site
-   ids and `GET /v1/sites/{site}/goals` lists Goal ids.
+2. The Goals are stored on the Site. The CLI starts them by id. On the Site's Goals tab, tick
+   the Goals and click **Run in CI**: it shows their ids and these examples with the ids and
+   the current release filled in. `GET /v1/sites` and `GET /v1/sites/{site}/goals` list them
+   too.
 3. An Owner creates an API token on the Workspace page. Store it where your pipeline keeps
    secrets, under the name `GOALWRIGHTE_API_TOKEN`. Read "A leaked API token" below first.
 
