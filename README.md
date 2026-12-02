@@ -40,8 +40,10 @@ binary and runs it.
 | 4 | `quota_exhausted`: the Workspace's Plan has no Runs left this month |
 | 5 | Completed unverified, awaiting Verification: a Criterion is unclear or not assessed and no Member judged it, or a Member must verify |
 
-The wait for the Assessment is bounded: `--wait-assessment` (2 minutes by default) once the
-Results arrive. When it runs out the job exits 5. With `--require-verification` the CLI does
+The wait for the Assessment is bounded: `--wait-assessment` (5 minutes by default) once the
+Results arrive. When it runs out the job exits 5 and says the Assessment is still pending;
+with a known commit and without `--new-run`, running the job again reads the same Run and
+uses no Run quota. With `--require-verification` the CLI does
 not wait for it. On a Site where a Member must verify it still waits, though the Assessment
 cannot change the exit code there; pass `--require-verification` as well to skip the wait.
 
@@ -53,17 +55,20 @@ cannot change the exit code there; pass `--require-verification` as well to skip
    the Goals and click **Run in CI**: it shows their ids and these examples with the ids and
    the current release filled in. `GET /v1/sites` and `GET /v1/sites/{site}/goals` list them
    too.
-3. An Owner creates an API token on the Workspace page. Store it where your pipeline keeps
+3. An Owner creates a CI-only API token on the Workspace page, limited to the Site if you
+   like, with an expiry. Store it where your pipeline keeps
    secrets, under the name `GOALWRIGHTE_API_TOKEN`. Read "A leaked API token" below first.
 
-Every example pins a release tag such as `v1.2.3`. There is no "latest": choose a tag from
-this repository's releases.
+Every example names a release tag such as `v1.2.3`. There is no "latest": choose a tag from
+this repository's releases. The GitHub example pins the action by that tag's commit too, as
+[GitHub](#github) says.
 
 ## The red job and the re-run
 
 A job that exits 5 is red until a Member judges what the Assessor could not: a Criterion it
 left unclear, a Run it could not assess (a Site with Screenshots off gets no Assessment), or
-every Run where a Member must verify.
+every Run where a Member must verify. When the Site's Screenshots are off, the job's output
+says so.
 
 1. The job starts a Run, the Results arrive, and the job exits 5. Its output has the Run
    page's address.
@@ -116,7 +121,7 @@ jobs:
             <Goal id>
 ```
 
-Every night:
+Every night (on the free Plan, read [Quota](#quota) first):
 
 ```yaml
 on:
@@ -278,22 +283,35 @@ verifying.
 
 ## A leaked API token
 
-An API token is not limited to starting Runs. It belongs to the Workspace, has no expiry and
-works until an Owner revokes it. Whoever holds it acts as a Member of the Workspace through
-the API and the MCP server: they can read every Site's Goals and Runs, start and cancel Runs,
-which uses the Plan's quota, and write Goals. It cannot record Verification.
+An API token belongs to the Workspace and works until it expires or an Owner revokes it.
+What its holder can do depends on its access:
+
+- **CI only**, the default and all the CLI needs: read Sites, Goals and Runs and start and
+  cancel Runs, which uses the Plan's quota, through `/v1` only. It cannot use the MCP server
+  or write Goals. Limited to one Site, it sees nothing of the Workspace's other Sites.
+- **Full access**: also acts as a Member of the Workspace through the MCP server, so it can
+  write Goals. Tokens created before 1 December 2026 have Full access and no expiry; replace
+  them with CI-only ones.
+
+No API token can record Verification.
 
 - Keep it in your pipeline's secret store and nowhere else: a repository secret on GitHub, a
   masked and protected variable on GitLab, a locked vault on RWX.
 - Do not give it to jobs that run code from outside your repository, such as pull requests
   from forks.
 - Create one API token per pipeline, so revoking one stops one pipeline.
+- Give it an expiry, and create its replacement before then.
 - If it leaks, an Owner revokes it on the Workspace page and creates another.
 
 ## Quota
 
-- Each Run the CLI starts counts against the Plan's monthly Run quota. A nightly pipeline
-  starts about 30 Runs a month.
+- Each Run the CLI starts counts against the Plan's monthly Run quota. The free Plan includes
+  20 Runs a month and refuses Runs past them; Starter and Pro bill them as overage.
+- A schedule reuses a Run only when its commit, Goals, start URL and timeout match one that
+  still holds its key. With no commit, after a failed or canceled Run, or with `new-run`, it
+  starts another. Starting a new Run every night uses about 30 a month, more than the free Plan includes.
+- On the free Plan, schedule twice a week instead: `cron: "17 6 * * 1,4"` starts about 9 Runs
+  a month.
 - A re-run that finds its Run starts nothing and uses no quota. `--new-run` always starts a
   Run.
 - When the quota is used up the CLI exits 4. It exits 4 as well when a Run ends with the

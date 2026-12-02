@@ -49,4 +49,15 @@ refused v0.0.1 'a binary that does not match its checksum'
 : > "$release/checksums.txt"
 refused v0.0.1 'a binary checksums.txt does not list'
 
+# GitHub Marketplace lists the action from action.yml: a name, a short description and
+# branding with a color it accepts (#358).
+action=$here/action.yml
+grep -q '^name: ..*' "$action" || { echo "FAIL: action.yml has no name" >&2; exit 1; }
+desc=$(sed -n 's/^description: //p' "$action")
+[ -n "$desc" ] && [ ${#desc} -le 125 ] || { echo "FAIL: action.yml's description is empty or over 125 characters" >&2; exit 1; }
+grep -q '^branding:' "$action" && grep -q '^  icon: ..*' "$action" &&
+	grep -Eq '^  color: (white|black|yellow|blue|green|orange|red|purple|gray-dark)$' "$action" ||
+	{ echo "FAIL: action.yml has no Marketplace branding" >&2; exit 1; }
+echo "ok: action.yml has a name, a short description and branding"
+
 echo "ci/test.sh: all passed"

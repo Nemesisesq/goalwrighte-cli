@@ -1,5 +1,9 @@
 name: Goalwrighte Run
-description: Starts a Run of a Site's Goals with the Goalwrighte CLI and exits 0 only when every Criterion is passed, by a Member's Verification or else by the Assessment.
+description: Runs a Site's Goals on Goalwrighte Cloud and fails the job unless every Criterion passed.
+# GitHub Marketplace shows the name, description and branding; the name must stay unique there (#358).
+branding:
+  icon: target
+  color: purple
 inputs:
   api-token:
     description: An API token of the Workspace. Pass it from a repository secret.
@@ -20,7 +24,7 @@ inputs:
   wait:
     description: How long to wait for the Results before canceling the Run, such as 10m. The CLI waits 20m by default.
   wait-assessment:
-    description: How long to wait for the Assessment once the Results arrive, such as 5m. The CLI waits 2m by default.
+    description: How long to wait for the Assessment once the Results arrive, such as 10m. The CLI waits 5m by default.
   wait-verification:
     description: How long to keep waiting for Verification, such as 30m. By default a job that awaits Verification exits 5 at once.
   require-verification:
