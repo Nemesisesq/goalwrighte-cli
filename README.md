@@ -147,8 +147,149 @@ The action's other inputs are `start-url`, `timeout`, `wait`, `wait-assessment`,
 `wait-verification`, `require-verification` (`true`) and `base-url`. The CLI writes each Goal's status and the Run page link to the job summary. The
 action's outputs are `exit-code`, the CLI's exit code, and `run-url`, the Run page.
 
+### On every pull request
+
+This runs the Site's stored Goals on each pull request and reports a check named Goalwrighte.
+
+1. On the Site's Goals tab, tick the Goals, click **Run in CI** and open **GitHub pull
+   requests**. Copy the workflow: your ids and the current release are filled in.
+   An agent connected to the [Goalwrighte MCP](https://app.goalwrighte.com/mcp) gets the same
+   from `read_ci_setup` with the provider `github-pr`.
+2. An Owner creates a CI-only API token on the Workspace page's **API access** tab, limited to
+   this Site and with an expiry.
+3. In the GitHub repository, open Settings, then Secrets and variables, then Actions, and store
+   it as a repository secret named `GOALWRIGHTE_API_TOKEN`.
+4. Commit the workflow as `.github/workflows/goalwrighte-pull-request.yml` and open a pull
+   request.
+5. Read the check. Its job summary has each Goal's status and the Run page's link.
+6. Optional: make the check required in the repository's branch rules, so a failure blocks
+   merging.
+
+```yaml
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new commit cancels the Run of the commit before it.
+concurrency:
+  group: goalwrighte-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  goalwrighte:
+    name: Goalwrighte
+    # One pull request at a time uses the Site; the others wait their turn.
+    concurrency:
+      group: goalwrighte-site-<Site id>
+      queue: max
+    runs-on: ubuntu-latest
+    steps:
+      # To test this pull request's code, deploy it to the Site in steps here.
+      - uses: Nemesisesq/goalwrighte-cli@<commit SHA of the v1.2.3 tag> # v1.2.3
+        with:
+          api-token: ${{ secrets.GOALWRIGHTE_API_TOKEN }}
+          version: v1.2.3
+          site: <Site id>
+          goals: |
+            <Goal id>
+            <Goal id>
+```
+
+What to expect:
+
+- **The Goals open the Site as it is deployed, not the pull request's code.** To test that code,
+  use a staging Site and deploy the pull request to it in steps of this job, before the
+  Goalwrighte step. Keep them in this job: its `concurrency` lets one pull request at a time
+  deploy and run, so no other deploy replaces the code under test.
+- Each new commit starts a Run, which counts against the Plan. Read [Quota](#quota).
+- A pull request from a fork or from Dependabot gets no repository secrets, so the check fails
+  with exit 2 and says why. Do not skip the job for them: GitHub counts a skipped check as
+  passed, even a required one. For Dependabot, store the token as a Dependabot secret of the
+  same name too. For a fork, push its reviewed commits to a branch of your repository.
+- Exit 5 fails the check until a Member judges the Run. Read
+  [The red job and the re-run](#the-red-job-and-the-re-run).
+
+### A pull request's own Goal
+
+A repository can keep its Goals as files, one Gherkin scenario each, in a folder such as
+`goals/`. With `pull-request-goals`, a pull request job runs the `.feature` files the pull
+request adds or changes in that folder or its subfolders, as Goals of one Run. They are sent with the Run and are
+not stored on the Site. Goals the pull request does not touch do not run: leave those to a
+scheduled job.
+
+```yaml
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  goalwrighte:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit SHA> # the goal files are read from the checkout
+      - uses: Nemesisesq/goalwrighte-cli@<commit SHA of the v1.2.3 tag> # v1.2.3
+        with:
+          api-token: ${{ secrets.GOALWRIGHTE_API_TOKEN }}
+          version: v1.2.3
+          site: <Site id>
+          pull-request-goals: goals
+```
+
+A pull request that adds or changes no `.feature` file there starts no Run. The job exits 2 and
+writes one comment on the pull request saying how to write the Goal; a later push rewrites that
+comment instead of adding another. `goals` may be given as well: those stored Goals then run in
+the same Run, before the pull request's own.
+
+#### Have Goalwrighte write the Goal
+
+With `draft: true`, a pull request that has no Goal is not refused. In the same job, Goalwrighte:
+
+1. writes the standard Goal, one scenario, from the pull request's title, description and diff;
+2. commits it as `goals/pull-request-<number>.feature` on the pull request's branch;
+3. shows it in the comment on the pull request, which encourages a read and asks for no approval;
+4. runs it, and reports the Run as a check on the commit it just made.
+
+Nothing waits for anyone to read the Goal. Editing the file and pushing runs the edited Goal, as
+any goal file the pull request changes.
+
+```yaml
+permissions:
+  contents: write # commits the Goal to the pull request's branch
+  pull-requests: write
+  checks: write # reports the Run on the commit that added the Goal
+
+# ... the job above, with:
+          pull-request-goals: goals
+          draft: true
+          check-name: Goalwrighte UAT # this job's name, as branch protection knows it
+```
+
+A commit pushed with the job's token starts no workflow, so the pull request's new head would
+carry no check; the job writes one itself, named by `check-name`, on that commit. The title,
+description and up to 60,000 bytes of the diff are sent to Goalwrighte and from there to the model
+that drafts Goals: leave `draft` off for a repository whose diffs must not leave it. A pull request
+from a fork gets the how-to comment only, since the job cannot write to its branch. When the
+draft fails, the job falls back to that comment and exits 2.
+
+A drafted Goal that would pass without the change tests nothing. With `base-site`, the id of a
+Site that serves the pull request's base commit (production, when pull requests run against a
+preview or staging Site), the drafted Goal also runs there. When it passes there too, a follow-up
+comment on the pull request says so and links that Run. This fails nothing and waits for nobody: it uses
+one more Run, and the job waits for it after its own Run, up to `wait` plus `wait-assessment`.
+Without a Site that serves the base commit, leave it out.
+
+From a shell, `--draft-missing-goal`, `--check-name <name>` and `--base-site <id>` do the same.
+`--goal-file <path>` runs any file holding one scenario, once per file, and
+`--pull-request-goals <folder>` does what the input does. The second reads `GITHUB_REF`,
+`GITHUB_REPOSITORY`, `GITHUB_WORKSPACE` and `GITHUB_TOKEN`.
+
 A pull request from a fork gets no repository secrets, so the API token is empty and the job
-exits 2. Start Runs from pushes to your own branches and from schedules.
+exits 2. Start Runs from your own branches and from schedules.
 
 To tolerate exit 5, run the CLI from a shell step instead of the action:
 
@@ -270,7 +411,8 @@ curl -fsSL "https://raw.githubusercontent.com/Nemesisesq/goalwrighte-cli/$GOALWR
 with `|| [ $? -eq 5 ]`.
 
 ```
-goalwrighte run --site <id> --goal <id> [--goal <id> ...]
+goalwrighte run --site <id> [--goal <id> ...] [--goal-file <path> ...]
+    [--pull-request-goals <folder> [--draft-missing-goal] [--check-name <name>] [--base-site <id>]]
     [--start-url <URL>] [--timeout <seconds>] [--wait <duration>]
     [--wait-assessment <duration>] [--wait-verification <duration>]
     [--require-verification] [--new-run] [--base-url <URL>]

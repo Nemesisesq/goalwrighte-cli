@@ -12,8 +12,20 @@ inputs:
     description: The Site's id.
     required: true
   goals:
-    description: The ids of the Goals to run, separated by spaces or newlines.
-    required: true
+    description: The ids of the stored Goals to run, separated by spaces or newlines. Give this, pull-request-goals or both.
+  pull-request-goals:
+    description: A folder such as goals. On a pull request, the .feature files it adds or changes there run as Goals; with none, the job comments on the pull request and fails. Check out the repository first.
+  draft:
+    description: With pull-request-goals, true has Goalwrighte write the Goal of a pull request that has none, commit it to that folder on the pull request's branch, comment it and run it in the same job. The job needs contents write and checks write. A pull request from a fork gets the comment only.
+    default: "false"
+  base-site:
+    description: With draft, the id of a Site that serves the pull request's base commit, such as production. The drafted Goal also runs there, and the comment says so when it already passes. It fails nothing and uses one more Run.
+  check-name:
+    description: The check that reports a drafted Goal's Run on the commit that added it, which starts no workflow of its own. Give the name of this job as branch protection knows it.
+    default: Goalwrighte UAT
+  github-token:
+    description: The token that reads the pull request's files and writes its comment, for pull-request-goals. The job's own token by default; it needs pull-requests write, and with draft also contents write and checks write.
+    default: ${{ github.token }}
   version:
     description: The Goalwrighte CLI release to install, a tag such as v1.2.3.
     required: true
@@ -55,6 +67,11 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
         SITE: ${{ inputs.site }}
         GOALS: ${{ inputs.goals }}
+        PR_GOALS: ${{ inputs.pull-request-goals }}
+        DRAFT: ${{ inputs.draft }}
+        CHECK_NAME: ${{ inputs.check-name }}
+        BASE_SITE: ${{ inputs.base-site }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
         START_URL: ${{ inputs.start-url }}
         TIMEOUT: ${{ inputs.timeout }}
         WAIT: ${{ inputs.wait }}
@@ -71,6 +88,9 @@ runs:
         set -f # Goal ids are split on spaces and newlines, never expanded as patterns.
         set -- run --site "$SITE" --commit "$COMMIT" --ref "$REF" --pipeline-url "$PIPELINE_URL"
         for goal in $GOALS; do set -- "$@" --goal "$goal"; done
+        [ -z "$PR_GOALS" ] || set -- "$@" --pull-request-goals "$PR_GOALS"
+        [ "$DRAFT" != true ] || set -- "$@" --draft-missing-goal --check-name "$CHECK_NAME"
+        [ "$DRAFT" != true ] || [ -z "$BASE_SITE" ] || set -- "$@" --base-site "$BASE_SITE"
         [ -z "$START_URL" ] || set -- "$@" --start-url "$START_URL"
         [ -z "$TIMEOUT" ] || set -- "$@" --timeout "$TIMEOUT"
         [ -z "$WAIT" ] || set -- "$@" --wait "$WAIT"
