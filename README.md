@@ -92,7 +92,11 @@ keeps polling for that long and exits 5 only when the time runs out.
 
 Pin the action by commit SHA, not by tag: a tag can be moved, a commit cannot. The `version`
 input names the CLI release the action installs and is checked against that release's
-checksums.
+checksums. This prints the tag's 40-hex commit SHA for both lightweight and annotated tags:
+
+```sh
+git ls-remote https://github.com/Nemesisesq/goalwrighte-cli refs/tags/v1.2.3 'refs/tags/v1.2.3^{}' | tail -n 1 | cut -f 1
+```
 
 After a deploy:
 
@@ -105,6 +109,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@<commit SHA> # deploy.sh is read from the checkout
       - run: ./deploy.sh
 
   goalwrighte:
@@ -323,17 +328,31 @@ deploy:
   stage: deploy
   script: ./deploy.sh
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
 
 goalwrighte:
   extends: .goalwrighte-run
   stage: verify
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
   variables:
     GOALWRIGHTE_VERSION: v1.2.3
     GOALWRIGHTE_SITE: <Site id>
     GOALWRIGHTE_GOALS: <Goal id> <Goal id>
+
+# Every night: add a pipeline schedule on the default branch (Build > Pipeline schedules).
+goalwrighte-nightly:
+  extends: .goalwrighte-run
+  stage: verify
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  variables:
+    GOALWRIGHTE_VERSION: v1.2.3
+    GOALWRIGHTE_SITE: <Site id>
+    GOALWRIGHTE_GOALS: <Goal id> <Goal id>
+    GOALWRIGHTE_NEW_RUN: "true"
+    GOALWRIGHTE_REQUIRE_VERIFICATION: "true"
+    GOALWRIGHTE_WAIT_VERIFICATION: 30m
 ```
 
 Optional variables: `GOALWRIGHTE_START_URL`, `GOALWRIGHTE_TIMEOUT`, `GOALWRIGHTE_WAIT`,
@@ -341,10 +360,9 @@ Optional variables: `GOALWRIGHTE_START_URL`, `GOALWRIGHTE_TIMEOUT`, `GOALWRIGHTE
 `GOALWRIGHTE_REQUIRE_VERIFICATION` (`"true"`), `GOALWRIGHTE_NEW_RUN` (`"true"`) and
 `GOALWRIGHTE_BASE_URL`.
 
-A scheduled pipeline on a commit that already has a Run finds that Run. Setting
-`GOALWRIGHTE_NEW_RUN: "true"` on the schedule starts a new one each night, and a retried job
-then starts another, so on a schedule set `GOALWRIGHTE_WAIT_VERIFICATION` and verify while the
-job waits.
+A scheduled pipeline on a commit that already has a Run finds that Run. The nightly job sets
+`GOALWRIGHTE_NEW_RUN: "true"` to start a new one each night, and a retried job then starts
+another, so it requires Member Verification and waits for it: verify while the job waits.
 
 To tolerate exit 5:
 
@@ -359,13 +377,58 @@ goalwrighte:
 
 Copy `rwx.yml` into `.rwx/` and fill in the release tag, the Site id and the Goal ids. Its
 `base` must have `curl` and `sha256sum` or `shasum`. The task sets `cache: false`: a cache hit would report an earlier exit code without starting a
-Run. Keep the API token in a locked vault that only your repository's main branch may read.
+Run. A deploy task sets it too: a cache hit would let the check run without deploying. Keep the API token in a locked vault that only your repository's main branch may read.
+
+After a deploy:
 
 ```yaml
 on:
   github:
     push:
       if: ${{ event.git.branch == 'main' }}
+      init:
+        commit-sha: ${{ event.git.sha }}
+        ref: ${{ event.git.ref }}
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.1
+
+tasks:
+  - key: code
+    call: git/clone 2.4.1
+    with:
+      repository: https://github.com/<owner>/<repository>.git
+      ref: ${{ init.commit-sha }}
+      github-token: ${{ github.token }}
+
+  - key: deploy
+    use: code
+    cache: false
+    run: ./deploy.sh
+
+  - key: goalwrighte-run
+    after: [deploy]
+    cache: false
+    env:
+      GOALWRIGHTE_API_TOKEN: ${{ vaults.goalwrighte.secrets.GOALWRIGHTE_API_TOKEN }}
+      GOALWRIGHTE_VERSION: v1.2.3
+      COMMIT: ${{ init.commit-sha }}
+      REF: ${{ init.ref }}
+    run: |
+      curl -fsSL -o install.sh "https://raw.githubusercontent.com/Nemesisesq/goalwrighte-cli/$GOALWRIGHTE_VERSION/install.sh"
+      GOALWRIGHTE_BIN_DIR="$PWD/bin" sh install.sh
+      exec ./bin/goalwrighte run --site <Site id> --goal <Goal id> --commit "$COMMIT" --ref "$REF"
+```
+
+Every night, in a second run definition such as `.rwx/goalwrighte-nightly.yml`. A cron
+schedule runs on the default branch:
+
+```yaml
+on:
+  cron:
+    - key: goalwrighte-nightly
+      schedule: '17 6 * * *'
       init:
         commit-sha: ${{ event.git.sha }}
         ref: ${{ event.git.ref }}
@@ -385,8 +448,12 @@ tasks:
     run: |
       curl -fsSL -o install.sh "https://raw.githubusercontent.com/Nemesisesq/goalwrighte-cli/$GOALWRIGHTE_VERSION/install.sh"
       GOALWRIGHTE_BIN_DIR="$PWD/bin" sh install.sh
-      exec ./bin/goalwrighte run --site <Site id> --goal <Goal id> --commit "$COMMIT" --ref "$REF"
+      exec ./bin/goalwrighte run --site <Site id> --goal <Goal id> --commit "$COMMIT" --ref "$REF" \
+        --new-run --require-verification --wait-verification 30m
 ```
+
+The commit is often the same as last night's, so `--new-run` starts a Run each night; a retried
+task starts another, so verify while the task waits.
 
 RWX sets no commit or ref for a task that does not clone the repository, so the trigger hands
 both to the task. `exec` lets the signal of a canceled run reach the CLI, which cancels the

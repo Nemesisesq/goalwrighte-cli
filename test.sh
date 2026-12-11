@@ -60,4 +60,39 @@ grep -q '^branding:' "$action" && grep -q '^  icon: ..*' "$action" &&
 	{ echo "FAIL: action.yml has no Marketplace branding" >&2; exit 1; }
 echo "ok: action.yml has a name, a short description and branding"
 
+# An input expanded into a run: script would run as shell, so every input reaches the script
+# through env:.
+for f in "$action" "$here"/.github/workflows/*.yml; do
+	awk '/^ *(- *)?run: /{ind = index($0, "run:"); inrun = 1; if (/\$\{\{ *inputs[.[]/) bad = 1; next}
+		inrun && NF && match($0, /^ */) && RLENGTH < ind {inrun = 0}
+		inrun && /\$\{\{ *inputs[.[]/ {bad = 1}
+		END {exit bad}' "$f" || { echo "FAIL: a run: script in $f expands an input" >&2; exit 1; }
+done
+for input in $(sed -n '/^inputs:/,/^outputs:/s/^  \([a-z-]*\):$/\1/p' "$action"); do
+	grep -q "^        [A-Z_]*: \${{ inputs\.$input }}$" "$action" ||
+		{ echo "FAIL: the input $input does not reach the script through env:" >&2; exit 1; }
+done
+echo "ok: every input reaches the action's script through env: and none is expanded in a run: script"
+
+# These triggers run a workflow with secrets on code or events from outside the repository.
+if grep -rqE --exclude=test.sh 'deployment_status|pull_request_target' "$here"; then
+	echo "FAIL: ci/ names deployment_status or pull_request_target" >&2
+	exit 1
+fi
+if grep -rE --exclude=test.sh 'uses:.*Nemesisesq/goalwrighte-cli@' "$here" |
+	grep -vE 'goalwrighte-cli@([[:xdigit:]]{40}|<commit SHA of the v[0-9]+\.[0-9]+\.[0-9]+ tag>)([[:space:]]|$)'; then
+	echo "FAIL: ci/ must pin the action by a 40-hex commit SHA" >&2
+	exit 1
+fi
+echo "ok: ci/ uses neither trigger and pins the action by commit SHA"
+
+# RWX caches a task by default, and a cache hit satisfies after:, so every RWX task in the
+# README that deploys sets cache: false: a cached deploy would let Goalwrighte check without
+# deploying.
+awk '/^  - key: |^```/{if (deploy && !nocache) bad = 1; deploy = 0; nocache = 0}
+	/^    run: \.\/deploy\.sh$/ {deploy = 1}
+	/^    cache: false$/ {nocache = 1}
+	END {exit bad}' "$here/README.md" || { echo "FAIL: an RWX deploy task in README.md does not set cache: false" >&2; exit 1; }
+echo "ok: every RWX deploy task in README.md sets cache: false"
+
 echo "ci/test.sh: all passed"
