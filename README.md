@@ -516,6 +516,10 @@ No API token can record Verification.
 
 - Each Run the CLI starts counts against the Plan's monthly Run quota. The free Plan includes
   20 Runs a month and refuses Runs past them; Starter and Pro bill them as overage.
+- A finished Run whose every Goal ended in a platform or model engine error does not count, nor
+  as overage: the model provider rate-limited, refused Goalwrighte's keys, failed or could not
+  be reached, or Chrome could not start. An engine error the Site can cause, such as
+  `StalePage`, `BrowserError` or a step that ran past its deadline, counts.
 - A schedule reuses a Run only when its commit, Goals, start URL and timeout match one that
   still holds its key. With no commit, after a failed or canceled Run, or with `new-run`, it
   starts another. Starting a new Run every night uses about 30 a month, more than the free Plan includes.
